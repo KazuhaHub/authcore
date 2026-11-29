@@ -39,10 +39,10 @@ Four packages, all mechanism, none carrying an application concept:
 |---|---|---|---|
 | `saml` | 1117 | 1149 | `crewjam/saml` |
 | `passkey` | 888 | 1118 | `go-webauthn/webauthn` |
-| `captcha` | 753 | 874 | `mojocn/base64Captcha` |
+| `captcha` | 753 | 874 | none: the digit generator is ported from `mojocn/base64Captcha`; the opt-in `captcha/b64driver` wraps it |
 | `geoip` | 448 | 591 | `oschwald/maxminddb-golang` |
 
-3206 production lines, 3732 test lines. Every one of the four sits on an upstream
+3206 production lines, 3732 test lines (counted before `captcha` took over its digit generator and gained `captcha/b64driver`; `captcha` no longer imports `base64Captcha`). The other three sit on an upstream
 library that all three deployments already depend on directly.
 
 Two packages were removed before this document was written, both for the same
