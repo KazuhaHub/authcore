@@ -449,3 +449,38 @@ authentication removes OAuth's default trial retry; token redirects are refused.
 Treat fixed protocol errors as denials and initiate a new flow after a failed or
 uncertain code exchange. Existing cookies, sessions, audits and database authority
 checks remain application responsibilities.
+
+## `captcha.WithDriver` moved to `captcha/b64driver` (unreleased)
+
+`captcha` no longer imports `github.com/mojocn/base64Captcha`: the default
+digit image is now drawn inside authcore, so a binary that imports `captcha`
+no longer carries base64Captcha's embedded fonts (about 5.6 MB, nine of them
+without a licence). `captcha.WithDriver(base64Captcha.Driver)` needed that
+import and is removed. This is a breaking change.
+
+- **You use `captcha.NewImageGenerator(store)` or `captcha.WithDriverParams`:**
+  nothing to do. The defaults (80 high, 240 wide, five digits, max skew 0.7, 80
+  dots) and the `data:image/png;base64,...` output are unchanged.
+- **You use `captcha.WithDriver(d)`:** import the opt-in subpackage and call
+  `b64driver.WithDriver(d)` instead; the argument is still a
+  `base64Captcha.Driver`.
+
+  ```go
+  // before
+  gen := captcha.NewImageGenerator(store, captcha.WithDriver(driver))
+
+  // after
+  import "github.com/KazuhaHub/authcore/captcha/b64driver"
+
+  gen := captcha.NewImageGenerator(store, b64driver.WithDriver(driver))
+  ```
+
+  Importing `b64driver` links base64Captcha and its fonts again. Do it only if
+  you need the arithmetic, Chinese-character, string or audio drivers and
+  accept redistributing those fonts.
+- **A new option, `captcha.WithChallengeSource`,** lets any package supply
+  `(id, answer, image)` triples. The answer must come from `crypto/rand`;
+  only the default source guarantees that.
+- **A length of 0 or less in `WithDriverParams`** (and a size of 0 or less, or
+  more than 255 dots) now makes `Generate` return an error instead of
+  panicking or issuing a challenge with an empty answer.

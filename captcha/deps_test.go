@@ -2,8 +2,6 @@ package captcha_test
 
 import (
 	"os/exec"
-	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 )
@@ -13,11 +11,13 @@ import (
 // every binary that imports it redistributes them. Importing captcha must not
 // pull it in; only the opt-in captcha/b64driver may.
 func TestNoBase64CaptchaDependency(t *testing.T) {
-	goBin := filepath.Join(runtime.GOROOT(), "bin", "go")
-	cmd := exec.Command(goBin, "list", "-deps", ".")
-	out, err := cmd.CombinedOutput()
+	goBin, err := exec.LookPath("go")
 	if err != nil {
-		t.Skipf("go list unavailable: %v\n%s", err, out)
+		t.Fatalf("go not found on PATH: %v", err)
+	}
+	out, err := exec.Command(goBin, "list", "-deps", ".").CombinedOutput()
+	if err != nil {
+		t.Fatalf("go list -deps: %v\n%s", err, out)
 	}
 	for _, pkg := range strings.Fields(string(out)) {
 		if strings.Contains(pkg, "mojocn/base64Captcha") || strings.Contains(pkg, "golang/freetype") {

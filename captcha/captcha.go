@@ -34,6 +34,7 @@
 package captcha
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/KazuhaHub/authcore/captcha/internal/digitimage"
@@ -92,8 +93,15 @@ type imageGeneratorConfig struct {
 	source source
 }
 
+// digitSource builds the default source. Parameters the generator rejects
+// (a length of 0 or less, a size of 0 or less, a dot count outside 0-255) make
+// every Generate call return that error, since an Option cannot fail.
 func digitSource(p driverParams) source {
-	return digitimage.New(p.height, p.width, p.length, p.maxSkew, p.dotCount).Generate
+	d, err := digitimage.New(p.height, p.width, p.length, p.maxSkew, p.dotCount)
+	if err != nil {
+		return func() (string, string, string, error) { return "", "", "", err }
+	}
+	return d.Generate
 }
 
 // WithDriverParams overrides the digit-image driver's size and noise
@@ -105,8 +113,8 @@ func WithDriverParams(height, width, length int, maxSkew float64, dotCount int) 
 	}
 }
 
-// WithChallengeSource replaces the challenge source entirely. Each call of
-// src must return a fresh id, the answer to store under that id, and the
+// WithChallengeSource replaces the challenge source entirely; a nil src keeps
+// the default digit source. Each call of src must return a fresh id, the answer to store under that id, and the
 // image as a "data:image/...;base64,..." URL; the answer must be
 // unpredictable (draw it from crypto/rand), since anyone who can guess it
 // defeats the captcha. It exists so that other packages can plug in drivers
@@ -137,7 +145,9 @@ func NewImageGenerator(store Store, opts ...Option) *ImageGenerator {
 	}
 	cfg := imageGeneratorConfig{source: digitSource(defaultDriverParams)}
 	for _, opt := range opts {
-		opt(&cfg)
+		if opt != nil {
+			opt(&cfg)
+		}
 	}
 	if cfg.source == nil {
 		cfg.source = digitSource(defaultDriverParams)
@@ -145,13 +155,18 @@ func NewImageGenerator(store Store, opts ...Option) *ImageGenerator {
 	return &ImageGenerator{source: cfg.source, store: store}
 }
 
-// Generate implements Generator. Each call draws a fresh image and id; the
-// source generates the id from crypto/rand, so concurrent calls never collide
-// on one.
+// Generate implements Generator. Each call draws a fresh image and id. The
+// default digit source draws the id and the answer from crypto/rand; that is
+// guaranteed only for the default source. A custom source (WithChallengeSource,
+// b64driver.WithDriver) brings its own randomness, and Generate cannot check
+// it, apart from refusing an empty id or an empty answer.
 func (g *ImageGenerator) Generate() (Challenge, error) {
 	id, answer, image, err := g.source()
 	if err != nil {
 		return Challenge{}, fmt.Errorf("captcha: generate: %w", err)
+	}
+	if id == "" || answer == "" {
+		return Challenge{}, errors.New("captcha: generate: challenge source returned an empty id or answer")
 	}
 	if err := g.store.Set(id, answer); err != nil {
 		return Challenge{}, fmt.Errorf("captcha: generate: %w", err)

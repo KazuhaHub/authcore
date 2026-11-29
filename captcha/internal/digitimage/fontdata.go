@@ -14,7 +14,8 @@
 // limitations under the License.
 //
 // This file is derived from github.com/mojocn/base64Captcha v1.3.8
-// (Apache-2.0; the licence text is in the LICENSE file of this directory).
+// (Apache-2.0; the full licence text is in the LICENSE file at the root of this
+// repository).
 // Changes: moved into authcore, unexported; the digit bitmaps are kept as they
 // were; the digit string and the id still come from crypto/rand, the visual
 // noise now from math/rand/v2; out-of-range parameters return an error or are

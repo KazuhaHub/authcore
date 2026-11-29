@@ -3,6 +3,7 @@ package digitimage
 import (
 	"bytes"
 	"encoding/base64"
+	"encoding/binary"
 	"image"
 	"image/png"
 	"strings"
@@ -27,7 +28,7 @@ func decode(t *testing.T, dataURL string) image.Image {
 }
 
 func TestGenerate_Defaults(t *testing.T) {
-	d := New(80, 240, 5, 0.7, 80)
+	d := mustNew(t, 80, 240, 5, 0.7, 80)
 	for i := 0; i < 50; i++ {
 		id, answer, dataURL, err := d.Generate()
 		if err != nil {
@@ -57,7 +58,7 @@ func TestGenerate_Defaults(t *testing.T) {
 }
 
 func TestGenerate_CustomParams(t *testing.T) {
-	d := New(60, 200, 6, 0.5, 40)
+	d := mustNew(t, 60, 200, 6, 0.5, 40)
 	_, answer, dataURL, err := d.Generate()
 	if err != nil {
 		t.Fatalf("Generate: %v", err)
@@ -72,7 +73,7 @@ func TestGenerate_CustomParams(t *testing.T) {
 }
 
 func TestGenerate_AnswersAndIDsVary(t *testing.T) {
-	d := New(80, 240, 5, 0.7, 80)
+	d := mustNew(t, 80, 240, 5, 0.7, 80)
 	ids := map[string]bool{}
 	answers := map[string]bool{}
 	for i := 0; i < 200; i++ {
@@ -109,28 +110,101 @@ func TestRandomDigits_Distribution(t *testing.T) {
 	}
 }
 
-func TestDraw_Rejects(t *testing.T) {
-	d := New(80, 240, 5, 0.7, 80)
-	if _, err := d.Draw("12a45"); err == nil {
-		t.Error("Draw accepted a non-digit")
-	}
-	if _, err := New(0, 240, 5, 0.7, 80).Draw("12345"); err == nil {
-		t.Error("Draw accepted a zero height")
-	}
-	if _, err := New(80, 240, 5, 0.7, 300).Draw("12345"); err == nil {
-		t.Error("Draw accepted a dot count above 255")
+func TestNew_Rejects(t *testing.T) {
+	for name, args := range map[string][5]float64{
+		"zero length":     {80, 240, 0, 0.7, 80},
+		"negative length": {80, 240, -1, 0.7, 80},
+		"zero height":     {0, 240, 5, 0.7, 80},
+		"zero width":      {80, 0, 5, 0.7, 80},
+		"dots above 255":  {80, 240, 5, 0.7, 300},
+		"negative dots":   {80, 240, 5, 0.7, -1},
+	} {
+		if d, err := New(int(args[0]), int(args[1]), int(args[2]), args[3], int(args[4])); err == nil {
+			t.Errorf("%s: New accepted it: %+v", name, *d)
+		}
 	}
 }
 
-func TestDraw_DegenerateParamsDoNotPanic(t *testing.T) {
+func TestDraw_RejectsNonDigit(t *testing.T) {
+	d := mustNew(t, 80, 240, 5, 0.7, 80)
+	if _, err := d.Draw("12a45"); err == nil {
+		t.Error("Draw accepted a non-digit")
+	}
+}
+
+func TestGenerate_DegenerateParamsDoNotPanic(t *testing.T) {
 	for _, d := range []*Driver{
-		New(80, 240, 5, 0, 0),
-		New(80, 240, 5, 0.7, 1),
-		New(10, 10, 9, 0.7, 5),
-		New(80, 240, 0, 0.7, 80),
+		mustNew(t, 80, 240, 5, 0, 0),
+		mustNew(t, 80, 240, 5, 0.7, 1),
+		mustNew(t, 10, 10, 9, 0.7, 5),
 	} {
 		if _, _, _, err := d.Generate(); err != nil {
 			t.Errorf("%+v: %v", *d, err)
 		}
 	}
+}
+
+// pngChunks lists the chunk types of a PNG file in order.
+func pngChunks(t *testing.T, raw []byte) []string {
+	t.Helper()
+	if len(raw) < 8 || string(raw[:8]) != "\x89PNG\r\n\x1a\n" {
+		t.Fatal("not a png")
+	}
+	var types []string
+	for p := raw[8:]; len(p) >= 12; {
+		n := int(binary.BigEndian.Uint32(p[:4]))
+		if len(p) < 12+n {
+			t.Fatal("truncated png chunk")
+		}
+		types = append(types, string(p[4:8]))
+		p = p[12+n:]
+	}
+	return types
+}
+
+func TestGenerate_PNGHasNoTextChunks(t *testing.T) {
+	d := mustNew(t, 80, 240, 5, 0.7, 80)
+	_, answer, dataURL, err := d.Generate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(dataURL, "data:image/png;base64,"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, typ := range pngChunks(t, raw) {
+		switch typ {
+		case "IHDR", "PLTE", "tRNS", "IDAT", "IEND":
+		default:
+			t.Errorf("unexpected png chunk %q (text and ancillary chunks could leak the answer)", typ)
+		}
+	}
+	if bytes.Contains(raw, []byte(answer)) {
+		t.Error("the answer appears in the png bytes")
+	}
+}
+
+func TestGenerate_AnswerNotInID(t *testing.T) {
+	d := mustNew(t, 80, 240, 5, 0.7, 80)
+	for i := 0; i < 100; i++ {
+		id, answer, dataURL, err := d.Generate()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(id, answer) {
+			t.Fatalf("id %q contains the answer %q", id, answer)
+		}
+		if strings.Contains(dataURL, answer) {
+			t.Fatalf("the data URL contains the answer %q", answer)
+		}
+	}
+}
+
+func mustNew(t *testing.T, height, width, length int, maxSkew float64, dotCount int) *Driver {
+	t.Helper()
+	d, err := New(height, width, length, maxSkew, dotCount)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
 }

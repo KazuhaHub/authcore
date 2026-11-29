@@ -14,7 +14,8 @@
 // limitations under the License.
 //
 // This file is derived from github.com/mojocn/base64Captcha v1.3.8
-// (Apache-2.0; the licence text is in the LICENSE file of this directory).
+// (Apache-2.0; the full licence text is in the LICENSE file at the root of this
+// repository).
 // Changes: moved into authcore, unexported; the digit bitmaps are kept as they
 // were; the digit string and the id still come from crypto/rand, the visual
 // noise now from math/rand/v2; out-of-range parameters return an error or are
@@ -61,15 +62,37 @@ type Driver struct {
 	DotCount int     // number of background circles
 }
 
-// New returns a Driver with the given parameters.
-func New(height, width, length int, maxSkew float64, dotCount int) *Driver {
-	return &Driver{Height: height, Width: width, Length: length, MaxSkew: maxSkew, DotCount: dotCount}
+// New returns a Driver with the given parameters. It returns an error for a
+// length of 0 or less (an empty answer would accept an empty guess), a size of
+// 0 or less, or a dot count outside 0-255 (the palette index is one byte).
+func New(height, width, length int, maxSkew float64, dotCount int) (*Driver, error) {
+	d := &Driver{Height: height, Width: width, Length: length, MaxSkew: maxSkew, DotCount: dotCount}
+	if err := d.validate(); err != nil {
+		return nil, err
+	}
+	return d, nil
+}
+
+func (d *Driver) validate() error {
+	if d.Length <= 0 {
+		return fmt.Errorf("digitimage: length %d must be positive", d.Length)
+	}
+	if d.Width <= 0 || d.Height <= 0 {
+		return fmt.Errorf("digitimage: bad image size %dx%d", d.Width, d.Height)
+	}
+	if d.DotCount < 0 || d.DotCount > 255 {
+		return fmt.Errorf("digitimage: dot count %d out of range 0-255", d.DotCount)
+	}
+	return nil
 }
 
 // Generate returns a fresh random id, the answer (a string of Length decimal
 // digits) and the image of that answer as a "data:image/png;base64,..." URL.
 // The id and the digits come from crypto/rand, so neither can be predicted.
 func (d *Driver) Generate() (id, answer, dataURL string, err error) {
+	if err := d.validate(); err != nil {
+		return "", "", "", err
+	}
 	id, err = randomID()
 	if err != nil {
 		return "", "", "", err
@@ -99,7 +122,6 @@ func (d *Driver) Draw(content string) (string, error) {
 		return "", fmt.Errorf("digitimage: bad image size %dx%d", d.Width, d.Height)
 	}
 	if d.DotCount < 0 || d.DotCount > 255 {
-		// The palette index is one byte.
 		return "", fmt.Errorf("digitimage: dot count %d out of range 0-255", d.DotCount)
 	}
 

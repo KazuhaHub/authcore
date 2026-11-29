@@ -175,7 +175,7 @@ func main() {
 }
 ```
 
-The digit image is drawn by authcore itself from built-in bitmaps (80x240, five
+The digit image is drawn by authcore itself from built-in bitmaps (240x80, five
 digits, from `crypto/rand`), so importing `captcha` links no font files:
 `go list -deps ./captcha` does not list `mojocn/base64Captcha`, and a test
 keeps it that way. The generator is ported from base64Captcha's digit driver

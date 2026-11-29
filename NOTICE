@@ -35,8 +35,9 @@ Code derived from third-party source (included in this module)
   crypto/rand and returns errors instead of panicking.
   License: Apache-2.0
   Copyright 2017 Eric Zhou; Copyright 2019 Eric <neochau@gmail.com>
-  The copyright notice and licence text are kept in each ported file and in
-  captcha/internal/digitimage/LICENSE.
+  The copyright notice is kept in each ported file, which points at the
+  repository-root LICENSE for the full text; a copy of the upstream LICENSE is
+  in captcha/internal/digitimage/LICENSE.
   https://github.com/mojocn/base64Captcha
 
 Direct dependencies (imported directly by this module's packages)
