@@ -109,7 +109,7 @@ split later.
 
 | Package | Purpose | Built on |
 |---|---|---|
-| [`captcha`](./captcha) | Self-hosted image captcha: issue a challenge, verify a single-use answer | [`mojocn/base64Captcha`](https://github.com/mojocn/base64Captcha) |
+| [`captcha`](./captcha) | Self-hosted image captcha: issue a challenge, verify a single-use answer; its digit-image generator is ported from [`mojocn/base64Captcha`](https://github.com/mojocn/base64Captcha) (not imported); `captcha/b64driver` is the opt-in adapter for that library's other drivers | none (the digit image is drawn in-module, no font files) |
 | [`geoip`](./geoip) | Offline IP-to-location lookup against a local MaxMind-format (`.mmdb`) database, with optional hot-reload | [`oschwald/maxminddb-golang`](https://github.com/oschwald/maxminddb-golang) |
 | [`saml`](./saml) | SAML 2.0 Service Provider orchestration: AuthnRequest issuance, SP metadata, Response/Assertion validation with replay, multi-assertion, decompression-bomb and weak-signature defenses `crewjam/saml` leaves to the caller | [`crewjam/saml`](https://github.com/crewjam/saml) |
 | [`passkey`](./passkey) | WebAuthn ceremony orchestration: registration, allow-listed login, and discoverable (usernameless) login, keyed by an opaque user handle | [`go-webauthn/webauthn`](https://github.com/go-webauthn/webauthn) |
@@ -174,6 +174,33 @@ func main() {
 	fmt.Println("correct:", ok) // Verify is single-use: a repeat call is always false.
 }
 ```
+
+The digit image is drawn by authcore itself from built-in bitmaps (80x240, five
+digits, from `crypto/rand`), so importing `captcha` links no font files:
+`go list -deps ./captcha` does not list `mojocn/base64Captcha`, and a test
+keeps it that way. The generator is ported from base64Captcha's digit driver
+(Apache-2.0; its notice is kept in `captcha/internal/digitimage` and in
+[NOTICE](./NOTICE)).
+
+To use base64Captcha's own drivers (arithmetic, Chinese characters, audio,
+alphanumeric), import the opt-in `captcha/b64driver` subpackage:
+
+```go
+import (
+	base64Captcha "github.com/mojocn/base64Captcha"
+
+	"github.com/KazuhaHub/authcore/captcha"
+	"github.com/KazuhaHub/authcore/captcha/b64driver"
+)
+
+gen := captcha.NewImageGenerator(nil, b64driver.WithDriver(
+	base64Captcha.NewDriverMath(80, 240, 0, 0, nil, nil, nil)))
+```
+
+Importing `b64driver` links base64Captcha, which embeds about 5.6 MB of font
+files, nine of them with no licence. Only import it if you accept
+redistributing those. This replaces `captcha.WithDriver`, which took a
+`base64Captcha.Driver` directly and is removed.
 
 Third-party token captchas (Turnstile, reCAPTCHA, hCaptcha) go through
 `captcha.TokenVerifier`. Turnstile returns the widget's `action` and `cdata`

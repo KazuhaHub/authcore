@@ -1,8 +1,13 @@
 // Package captcha issues and checks self-hosted image captcha challenges.
 //
-// It wraps github.com/mojocn/base64Captcha's digit-image driver behind two
-// small, pluggable interfaces — Generator and Store — instead of building a
-// challenge/response scheme from scratch. The package knows nothing about who
+// It draws a digit-image captcha behind two small, pluggable interfaces —
+// Generator and Store — instead of building a challenge/response scheme from
+// scratch. The digit image is drawn by this module itself from built-in
+// bitmaps (ported from github.com/mojocn/base64Captcha's digit driver, see
+// the NOTICE file); this package does not import base64Captcha and embeds no
+// font files. A caller that wants base64Captcha's arithmetic, Chinese-character
+// or audio drivers can opt in through the captcha/b64driver subpackage, which
+// does import it and so embeds its fonts, some of which carry no licence. The package knows nothing about who
 // is solving a challenge: a caller that needs to bind a challenge to a
 // request, a session or a rate-limit key does so on its own side, by holding
 // on to the opaque Challenge.ID it gets back from Generate. This package only
@@ -31,7 +36,7 @@ package captcha
 import (
 	"fmt"
 
-	base64Captcha "github.com/mojocn/base64Captcha"
+	"github.com/KazuhaHub/authcore/captcha/internal/digitimage"
 )
 
 // Challenge is an issued, unsolved captcha: an opaque id and a ready-to-embed
@@ -79,8 +84,16 @@ var defaultDriverParams = driverParams{height: 80, width: 240, length: 5, maxSke
 // Option configures an ImageGenerator.
 type Option func(*imageGeneratorConfig)
 
+// source produces one challenge: a fresh id, the answer to store under it and
+// the image to show. Every call must return an unpredictable answer.
+type source func() (id, answer, image string, err error)
+
 type imageGeneratorConfig struct {
-	driver base64Captcha.Driver
+	source source
+}
+
+func digitSource(p driverParams) source {
+	return digitimage.New(p.height, p.width, p.length, p.maxSkew, p.dotCount).Generate
 }
 
 // WithDriverParams overrides the digit-image driver's size and noise
@@ -88,17 +101,19 @@ type imageGeneratorConfig struct {
 // 0.7-skew, 80-dot image both source projects used.
 func WithDriverParams(height, width, length int, maxSkew float64, dotCount int) Option {
 	return func(c *imageGeneratorConfig) {
-		c.driver = base64Captcha.NewDriverDigit(height, width, length, maxSkew, dotCount)
+		c.source = digitSource(driverParams{height, width, length, maxSkew, dotCount})
 	}
 }
 
-// WithDriver replaces the captcha driver entirely, e.g. to switch from digits
-// to base64Captcha's arithmetic, Chinese-character or audio drivers. It takes
-// a base64Captcha.Driver directly, so a caller reaching for this needs the
-// base64Captcha import too; ImageGenerator's own exported API never requires
-// it.
-func WithDriver(driver base64Captcha.Driver) Option {
-	return func(c *imageGeneratorConfig) { c.driver = driver }
+// WithChallengeSource replaces the challenge source entirely. Each call of
+// src must return a fresh id, the answer to store under that id, and the
+// image as a "data:image/...;base64,..." URL; the answer must be
+// unpredictable (draw it from crypto/rand), since anyone who can guess it
+// defeats the captcha. It exists so that other packages can plug in drivers
+// without this package importing them: captcha/b64driver adapts
+// base64Captcha's drivers through it.
+func WithChallengeSource(src func() (id, answer, image string, err error)) Option {
+	return func(c *imageGeneratorConfig) { c.source = src }
 }
 
 // ImageGenerator is the default Generator: a self-hosted, drawn image
@@ -106,7 +121,7 @@ func WithDriver(driver base64Captcha.Driver) Option {
 // unchanged behind a network that cannot reach a third-party captcha
 // provider.
 type ImageGenerator struct {
-	driver base64Captcha.Driver
+	source source
 	store  Store
 }
 
@@ -120,31 +135,28 @@ func NewImageGenerator(store Store, opts ...Option) *ImageGenerator {
 	if store == nil {
 		store = DefaultMemoryStore()
 	}
-	cfg := imageGeneratorConfig{
-		driver: base64Captcha.NewDriverDigit(
-			defaultDriverParams.height,
-			defaultDriverParams.width,
-			defaultDriverParams.length,
-			defaultDriverParams.maxSkew,
-			defaultDriverParams.dotCount,
-		),
-	}
+	cfg := imageGeneratorConfig{source: digitSource(defaultDriverParams)}
 	for _, opt := range opts {
 		opt(&cfg)
 	}
-	return &ImageGenerator{driver: cfg.driver, store: store}
+	if cfg.source == nil {
+		cfg.source = digitSource(defaultDriverParams)
+	}
+	return &ImageGenerator{source: cfg.source, store: store}
 }
 
 // Generate implements Generator. Each call draws a fresh image and id; the
-// underlying driver generates the id, so concurrent calls never collide on
-// one.
+// source generates the id from crypto/rand, so concurrent calls never collide
+// on one.
 func (g *ImageGenerator) Generate() (Challenge, error) {
-	c := base64Captcha.NewCaptcha(g.driver, g.store)
-	id, b64s, _, err := c.Generate()
+	id, answer, image, err := g.source()
 	if err != nil {
 		return Challenge{}, fmt.Errorf("captcha: generate: %w", err)
 	}
-	return Challenge{ID: id, Image: b64s}, nil
+	if err := g.store.Set(id, answer); err != nil {
+		return Challenge{}, fmt.Errorf("captcha: generate: %w", err)
+	}
+	return Challenge{ID: id, Image: image}, nil
 }
 
 // Verify implements Generator.

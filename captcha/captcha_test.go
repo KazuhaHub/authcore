@@ -2,6 +2,7 @@ package captcha_test
 
 import (
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -246,5 +247,47 @@ func TestMemoryStore_DefaultsAppliedForZeroValues(t *testing.T) {
 	}
 	if store.Get("id1", false) != "answer" {
 		t.Fatal("store built with zero-value args did not behave like a usable store")
+	}
+}
+
+func TestImageGenerator_DefaultImage(t *testing.T) {
+	store := captcha.NewMemoryStore(0, 0)
+	gen := captcha.NewImageGenerator(store)
+	ch, err := gen.Generate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(ch.Image, "data:image/png;base64,") {
+		t.Fatalf("image is not a png data URL: %.40q", ch.Image)
+	}
+	answer := answerFor(t, store, ch.ID)
+	if len(answer) != 5 {
+		t.Fatalf("answer %q: want 5 digits", answer)
+	}
+	for _, c := range answer {
+		if c < '0' || c > '9' {
+			t.Fatalf("answer %q is not all digits", answer)
+		}
+	}
+}
+
+func TestImageGenerator_WithDriverParams(t *testing.T) {
+	store := captcha.NewMemoryStore(0, 0)
+	gen := captcha.NewImageGenerator(store, captcha.WithDriverParams(60, 200, 6, 0.5, 40))
+	ch, err := gen.Generate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := answerFor(t, store, ch.ID); len(got) != 6 {
+		t.Fatalf("answer %q: want 6 digits", got)
+	}
+}
+
+func TestImageGenerator_ChallengeSourceError(t *testing.T) {
+	gen := captcha.NewImageGenerator(nil, captcha.WithChallengeSource(func() (string, string, string, error) {
+		return "", "", "", fmt.Errorf("boom")
+	}))
+	if _, err := gen.Generate(); err == nil {
+		t.Fatal("Generate swallowed the source error")
 	}
 }

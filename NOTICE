@@ -24,6 +24,21 @@ against this module's actual `go.mod`, as of 2026-09-17.
 The OIDC additions below were checked against the pinned module LICENSE and
 NOTICE files on 2026-10-25.
 
+Code derived from third-party source (included in this module)
+------------------------------------------------------------------------------
+
+* captcha/internal/digitimage
+  Derived from the digit driver of github.com/mojocn/base64Captcha v1.3.8
+  (driver_digit.go, item_digit.go, the digit bitmaps of fonts.go and the
+  random helpers). The digit bitmaps and drawing algorithm are kept; the
+  package is unexported, draws no fonts, takes its digits and ids from
+  crypto/rand and returns errors instead of panicking.
+  License: Apache-2.0
+  Copyright 2017 Eric Zhou; Copyright 2019 Eric <neochau@gmail.com>
+  The copyright notice and licence text are kept in each ported file and in
+  captcha/internal/digitimage/LICENSE.
+  https://github.com/mojocn/base64Captcha
+
 Direct dependencies (imported directly by this module's packages)
 ------------------------------------------------------------------------------
 
@@ -84,7 +99,10 @@ Direct dependencies (imported directly by this module's packages)
   https://github.com/maxmind/mmdbwriter
 
 * github.com/mojocn/base64Captcha
-  Used by: captcha (image captcha generation/verification driver)
+  Used by: captcha/b64driver only (opt-in adapter for its arithmetic, Chinese,
+  string and audio drivers). Importing captcha/b64driver links this module's
+  embedded fonts, nine of which ship without a licence; the captcha package
+  itself does not import it.
   License: Apache-2.0
   (GitHub's license detector reports "NOASSERTION" for this repository, but
   its LICENSE file's text is the standard Apache License, Version 2.0,
@@ -103,7 +121,7 @@ Direct dependencies (imported directly by this module's packages)
 
 Transitive dependencies (pulled in by the direct dependencies above; not
 imported directly by any package in this module, but compiled into any
-binary that uses saml, passkey, geoip's test build, or captcha's image driver)
+binary that uses saml, passkey, geoip's test build, or captcha/b64driver)
 ------------------------------------------------------------------------------
 
 * github.com/beevik/etree
@@ -133,7 +151,7 @@ binary that uses saml, passkey, geoip's test build, or captcha's image driver)
   https://github.com/golang-jwt/jwt
 
 * github.com/golang/freetype
-  Pulled in by: base64Captcha (TrueType font rasterization for captcha images)
+  Pulled in by: base64Captcha, i.e. captcha/b64driver only (TrueType font rasterization for captcha images)
   License: dual-licensed, The FreeType License (FTL) OR GPL-2.0-or-later;
   used here under the FTL.
   https://github.com/golang/freetype
@@ -204,7 +222,7 @@ binary that uses saml, passkey, geoip's test build, or captcha's image driver)
   https://github.com/golang/crypto
 
 * golang.org/x/image
-  Pulled in by: base64Captcha (font/image support for captcha rendering)
+  Pulled in by: base64Captcha, i.e. captcha/b64driver only (font/image support for captcha rendering)
   License: BSD-3-Clause
   https://github.com/golang/image
 
