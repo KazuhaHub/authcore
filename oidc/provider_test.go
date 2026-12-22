@@ -481,3 +481,25 @@ func TestVerifyReasonIsFixedText(t *testing.T) {
 		t.Fatal("reason without classification")
 	}
 }
+
+func TestVerifyReasonCategories(t *testing.T) {
+	for _, c := range []struct{ msg, want string }{
+		{`oidc: id token issued by a different provider, expected "a" got "b"`, "issuer mismatch"},
+		{`oidc: expected audience "a" got ["b"]`, "audience mismatch"},
+		{`oidc: current time 2026-01-01 before the nbf (not before) time: 2026-01-02`, "not yet valid (nbf)"},
+		{`failed to verify signature: fetching keys oidc: get keys failed: 500 Internal Server Error oidc: expected audience "x"`, "signing keys unavailable"},
+		{`failed to verify signature: fetching keys oidc: get keys failed: 500 oidc: id token issued by a different provider`, "signing keys unavailable"},
+		{`oidc: failed to decode keys: invalid character '<' oidc: expected audience`, "signing keys unavailable"},
+		{`failed to verify signature: failed to verify id token signature`, "signature or key mismatch"},
+		{`failed to verify signature: no public keys able to verify jwt`, "signature or key mismatch"},
+		{`oidc: malformed jwt: square/go-jose: compact JWS format must have three parts`, "malformed or unsupported token"},
+		{`oidc: id token not signed`, "malformed or unsupported token"},
+		{`oidc: multiple signatures on id token not supported`, "malformed or unsupported token"},
+		{`oidc: failed to unmarshal claims: bad`, "malformed or unsupported token"},
+		{`a reworded message`, "verification failed"},
+	} {
+		if got := verifyReason(errors.New(c.msg)); got != c.want {
+			t.Errorf("%q: got %q, want %q", c.msg, got, c.want)
+		}
+	}
+}

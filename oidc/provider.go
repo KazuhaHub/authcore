@@ -348,18 +348,21 @@ func verifyReason(err error) string {
 		return "expired"
 	}
 	msg := err.Error()
+	// Key retrieval comes first: its error embeds the HTTP response body, which
+	// is attacker- or network-controlled text. Claim checks then match only the
+	// exact prefix go-oidc gives its own errors.
 	switch {
-	case strings.Contains(msg, "issued by a different provider"):
-		return "issuer mismatch"
-	case strings.Contains(msg, "expected audience"):
-		return "audience mismatch"
-	case strings.Contains(msg, "before the nbf"):
-		return "not yet valid (nbf)"
 	case strings.Contains(msg, "fetching keys"), strings.Contains(msg, "get keys failed"), strings.Contains(msg, "failed to decode keys"):
 		return "signing keys unavailable"
-	case strings.Contains(msg, "failed to verify"), strings.Contains(msg, "no public keys"), strings.Contains(msg, "invalid public key"), strings.Contains(msg, "parsing jwt"):
+	case strings.HasPrefix(msg, "oidc: id token issued by a different provider"):
+		return "issuer mismatch"
+	case strings.HasPrefix(msg, "oidc: expected audience"):
+		return "audience mismatch"
+	case strings.HasPrefix(msg, "oidc: current time ") && strings.Contains(msg, "before the nbf"):
+		return "not yet valid (nbf)"
+	case strings.HasPrefix(msg, "failed to verify"), strings.HasPrefix(msg, "no public keys"), strings.HasPrefix(msg, "invalid public key"), strings.HasPrefix(msg, "parsing jwt"):
 		return "signature or key mismatch"
-	case strings.Contains(msg, "malformed jwt"), strings.Contains(msg, "not signed"), strings.Contains(msg, "multiple signatures"), strings.Contains(msg, "failed to unmarshal claims"):
+	case strings.HasPrefix(msg, "oidc: malformed jwt"), strings.HasPrefix(msg, "oidc: id token not signed"), strings.HasPrefix(msg, "oidc: multiple signatures"), strings.HasPrefix(msg, "oidc: failed to unmarshal claims"):
 		return "malformed or unsupported token"
 	}
 	return "verification failed"
