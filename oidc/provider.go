@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"slices"
 	"sort"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -282,38 +283,86 @@ func (p *Provider) Complete(ctx context.Context, callbackState, code string, sta
 		return nil, failed(ctx, ErrExchange)
 	}
 	raw, ok := tokens.Extra("id_token").(string)
-	if !ok || len(raw) == 0 || int64(len(raw)) > p.maxBytes {
-		return nil, ErrInvalidToken
+	if !ok || len(raw) == 0 {
+		return nil, tokenError("id_token missing")
+	}
+	if int64(len(raw)) > p.maxBytes {
+		return nil, tokenError("id_token too large")
 	}
 	token, err := p.verifier.Verify(ctx, raw)
 	if err != nil {
-		return nil, failed(ctx, ErrInvalidToken)
+		return nil, failed(ctx, tokenError(verifyReason(err)))
 	}
 	if subtle.ConstantTimeCompare([]byte(token.Nonce), []byte(state.Nonce)) != 1 {
 		return nil, ErrNonceMismatch
 	}
 	var claims json.RawMessage
-	if token.Claims(&claims) != nil || !utf8.Valid(claims) || len(token.Subject) == 0 || len(token.Subject) > 4096 {
-		return nil, ErrInvalidToken
+	if token.Claims(&claims) != nil || !utf8.Valid(claims) {
+		return nil, tokenError("claims undecodable")
+	}
+	if len(token.Subject) == 0 || len(token.Subject) > 4096 {
+		return nil, tokenError("subject missing or oversized")
 	}
 	var party struct {
 		AuthorizedParty json.RawMessage `json:"azp"`
 	}
 	if json.Unmarshal(claims, &party) != nil {
-		return nil, ErrInvalidToken
+		return nil, tokenError("azp claim undecodable")
 	}
 	if len(party.AuthorizedParty) > 0 {
 		var value string
 		if json.Unmarshal(party.AuthorizedParty, &value) != nil || value != p.oauth.ClientID {
-			return nil, ErrInvalidToken
+			return nil, tokenError("azp mismatch")
 		}
 	} else if len(token.Audience) > 1 {
-		return nil, ErrInvalidToken
+		return nil, tokenError("multiple audiences without azp")
 	}
 	if token.AccessTokenHash != "" && token.VerifyAccessToken(tokens.AccessToken) != nil {
-		return nil, ErrInvalidToken
+		return nil, tokenError("at_hash mismatch")
 	}
 	return &Assertion{Issuer: token.Issuer, ProviderIssuer: p.metadata.Issuer, Subject: token.Subject, Audience: slices.Clone(token.Audience), ExpiresAt: token.Expiry, IssuedAt: token.IssuedAt, claims: claims}, nil
+}
+
+// tokenError is ErrInvalidToken with a fixed, non-sensitive reason naming the
+// check that failed. The reason never contains token, claim or key material.
+type tokenError string
+
+func (e tokenError) Error() string { return ErrInvalidToken.Error() + ": " + string(e) }
+func (e tokenError) Unwrap() error { return ErrInvalidToken }
+
+// TokenReason returns the fixed reason an ErrInvalidToken failed, such as
+// "audience mismatch", or "" when err carries none. It is safe to log.
+func TokenReason(err error) string {
+	var t tokenError
+	if errors.As(err, &t) {
+		return string(t)
+	}
+	return ""
+}
+
+// verifyReason classifies a go-oidc Verify failure into a fixed category. It
+// never returns text from err, which can contain issuers, client IDs and times.
+func verifyReason(err error) string {
+	var expired *coreoidc.TokenExpiredError
+	if errors.As(err, &expired) {
+		return "expired"
+	}
+	msg := err.Error()
+	switch {
+	case strings.Contains(msg, "issued by a different provider"):
+		return "issuer mismatch"
+	case strings.Contains(msg, "expected audience"):
+		return "audience mismatch"
+	case strings.Contains(msg, "before the nbf"):
+		return "not yet valid (nbf)"
+	case strings.Contains(msg, "fetching keys"), strings.Contains(msg, "get keys failed"), strings.Contains(msg, "failed to decode keys"):
+		return "signing keys unavailable"
+	case strings.Contains(msg, "failed to verify"), strings.Contains(msg, "no public keys"), strings.Contains(msg, "invalid public key"), strings.Contains(msg, "parsing jwt"):
+		return "signature or key mismatch"
+	case strings.Contains(msg, "malformed jwt"), strings.Contains(msg, "not signed"), strings.Contains(msg, "multiple signatures"), strings.Contains(msg, "failed to unmarshal claims"):
+		return "malformed or unsupported token"
+	}
+	return "verification failed"
 }
 
 func failed(ctx context.Context, category error) error {

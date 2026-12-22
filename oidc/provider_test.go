@@ -252,16 +252,17 @@ func TestTokenRejections(t *testing.T) {
 		name     string
 		edit     func(map[string]any)
 		category error
+		reason   string
 	}{
-		{"nonce", func(c map[string]any) { c["nonce"] = "wrong" }, ErrNonceMismatch},
-		{"missing_nonce", func(c map[string]any) { delete(c, "nonce") }, ErrNonceMismatch},
-		{"issuer", func(c map[string]any) { c["iss"] = "https://other.example.test" }, ErrInvalidToken},
-		{"audience", func(c map[string]any) { c["aud"] = "another-client" }, ErrInvalidToken},
-		{"expiry", func(c map[string]any) { c["exp"] = time.Now().Add(-time.Minute).Unix() }, ErrInvalidToken},
-		{"subject", func(c map[string]any) { c["sub"] = "" }, ErrInvalidToken},
-		{"access_hash", func(c map[string]any) { c["at_hash"] = "wrong" }, ErrInvalidToken},
-		{"authorized_party", func(c map[string]any) { c["azp"] = "another-client" }, ErrInvalidToken},
-		{"multi_audience_without_party", func(c map[string]any) { c["aud"] = []string{"fixture-client", "second"} }, ErrInvalidToken},
+		{"nonce", func(c map[string]any) { c["nonce"] = "wrong" }, ErrNonceMismatch, ""},
+		{"missing_nonce", func(c map[string]any) { delete(c, "nonce") }, ErrNonceMismatch, ""},
+		{"issuer", func(c map[string]any) { c["iss"] = "https://other.example.test" }, ErrInvalidToken, "issuer mismatch"},
+		{"audience", func(c map[string]any) { c["aud"] = "another-client" }, ErrInvalidToken, "audience mismatch"},
+		{"expiry", func(c map[string]any) { c["exp"] = time.Now().Add(-time.Minute).Unix() }, ErrInvalidToken, "expired"},
+		{"subject", func(c map[string]any) { c["sub"] = "" }, ErrInvalidToken, "subject missing or oversized"},
+		{"access_hash", func(c map[string]any) { c["at_hash"] = "wrong" }, ErrInvalidToken, "at_hash mismatch"},
+		{"authorized_party", func(c map[string]any) { c["azp"] = "another-client" }, ErrInvalidToken, "azp mismatch"},
+		{"multi_audience_without_party", func(c map[string]any) { c["aud"] = []string{"fixture-client", "second"} }, ErrInvalidToken, "multiple audiences without azp"},
 	}
 	for _, item := range cases {
 		t.Run(item.name, func(t *testing.T) {
@@ -270,6 +271,8 @@ func TestTokenRejections(t *testing.T) {
 			authorization, code, state := f.authorize(t, p)
 			if result, err := p.Complete(context.Background(), state, code, authorization.State); !errors.Is(err, item.category) || result != nil {
 				t.Fatal("invalid token accepted", err)
+			} else if got := TokenReason(err); got != item.reason {
+				t.Fatalf("reason %q, want %q", got, item.reason)
 			}
 		})
 	}
@@ -278,6 +281,8 @@ func TestTokenRejections(t *testing.T) {
 	a, code, state := f.authorize(t, p)
 	if result, err := p.Complete(context.Background(), state, code, a.State); !errors.Is(err, ErrInvalidToken) || result != nil {
 		t.Fatal("tampered JWT accepted", err)
+	} else if got := TokenReason(err); got != "signature or key mismatch" {
+		t.Fatalf("tampered reason %q", got)
 	}
 }
 
@@ -453,4 +458,26 @@ func TestConfigurationValidationAndConcurrentFlows(t *testing.T) {
 		t.Fatal("nil provider accepted Complete")
 	}
 	empty.CloseIdleConnections()
+}
+
+func TestVerifyReasonIsFixedText(t *testing.T) {
+	for _, msg := range []string{
+		`oidc: expected audience "secret-client" got ["other"]`,
+		`oidc: id token issued by a different provider, expected "https://a" got "https://b"`,
+		`oidc: current time 2026-01-01 before the nbf (not before) time: 2026-01-02`,
+		`something unexpected with claim-value-123`,
+	} {
+		got := verifyReason(errors.New(msg))
+		for _, leak := range []string{"secret-client", "https://", "2026", "claim-value"} {
+			if strings.Contains(got, leak) {
+				t.Fatalf("reason %q leaks %q", got, leak)
+			}
+		}
+	}
+	if got := verifyReason(&coreoidc.TokenExpiredError{Expiry: time.Now()}); got != "expired" {
+		t.Fatal(got)
+	}
+	if TokenReason(ErrInvalidToken) != "" || TokenReason(errors.New("x")) != "" {
+		t.Fatal("reason without classification")
+	}
 }
