@@ -32,6 +32,8 @@ package geoip
 import (
 	"math"
 	"net"
+	"net/netip"
+	"slices"
 	"strings"
 
 	maxminddb "github.com/oschwald/maxminddb-golang"
@@ -174,18 +176,67 @@ func (r *Reader) Lookup(ip string) (Location, error) {
 	return mapRecord(rec), nil
 }
 
+// maxProbes bounds how many networks HasLocations looks at.
+const maxProbes = 2000
+
+// HasLocations reports whether the database says where addresses are. Open and
+// Info accept any .mmdb file, and one of autonomous systems or connection types
+// is a perfectly good database that resolves no address to a Location; Info
+// cannot tell, because the type is free text. Use this before a file replaces
+// one that works.
+//
+// It stops at the first network that has a location, and looks at a bounded
+// number of them, so it does not read a large file through. A nil Reader has
+// none. A non-nil error means the file could not be read.
+func (r *Reader) HasLocations() (bool, error) {
+	if r == nil || r.db == nil {
+		return false, nil
+	}
+	networks := r.db.Networks(maxminddb.SkipAliasedNetworks)
+	for range maxProbes {
+		if !networks.Next() {
+			break
+		}
+		var rec map[string]any
+		if _, err := networks.Network(&rec); err != nil {
+			return false, err
+		}
+		if !mapRecord(rec).Empty() {
+			return true, nil
+		}
+	}
+	return false, networks.Err()
+}
+
+// unresolvable are the IPv4 ranges that are not on the public internet and that
+// net.IP has no predicate for. The documentation ranges (RFC 5737, RFC 3849)
+// are deliberately not among them: they have the shape of a public address, and
+// tests here and in callers stand on that.
+var unresolvable = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),     // RFC 791: "this network"
+	netip.MustParsePrefix("100.64.0.0/10"), // RFC 6598: shared address space (carrier-grade NAT)
+	netip.MustParsePrefix("198.18.0.0/15"), // RFC 2544: benchmarking
+	netip.MustParsePrefix("240.0.0.0/4"),   // RFC 1112: reserved, and the limited broadcast address
+}
+
 // IsResolvable reports whether ip is a routable, unicast address worth
 // looking up. A loopback, private (RFC 1918 / ULA), link-local, unspecified,
-// or multicast address is never in a geolocation database, and looking one up
-// would only produce an empty answer more slowly. Works for both IPv4 and
-// IPv6.
+// or multicast address is never in a geolocation database, nor is one of the
+// shared address space behind a carrier's NAT or of another reserved IPv4
+// range, and looking one up would only produce an empty answer more slowly.
+// Works for both IPv4 and IPv6, an IPv4 address written as IPv6 included.
 func IsResolvable(ip string) bool {
 	p := net.ParseIP(strings.TrimSpace(ip))
 	if p == nil {
 		return false
 	}
-	return !p.IsLoopback() && !p.IsPrivate() && !p.IsUnspecified() &&
-		!p.IsLinkLocalUnicast() && !p.IsLinkLocalMulticast() && !p.IsMulticast()
+	if p.IsLoopback() || p.IsPrivate() || p.IsUnspecified() ||
+		p.IsLinkLocalUnicast() || p.IsLinkLocalMulticast() || p.IsMulticast() {
+		return false
+	}
+	addr, _ := netip.AddrFromSlice(p)
+	addr = addr.Unmap()
+	return !slices.ContainsFunc(unresolvable, func(n netip.Prefix) bool { return n.Contains(addr) })
 }
 
 // mapRecord flattens a decoded mmdb record (either schema) into a Location.
