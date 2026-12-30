@@ -3,7 +3,13 @@ package geoip
 import (
 	"encoding/json"
 	"math"
+	"net"
+	"os"
+	"path/filepath"
 	"testing"
+
+	"github.com/maxmind/mmdbwriter"
+	"github.com/maxmind/mmdbwriter/mmdbtype"
 )
 
 // ---- dual-schema decoding (synthetic records) --------------------------
@@ -331,8 +337,23 @@ func TestIsResolvable(t *testing.T) {
 		"0.0.0.0":      false, // unspecified
 		"224.0.0.1":    false, // multicast
 		"ff02::1":      false, // IPv6 multicast
-		"":             false,
-		"not-an-ip":    false,
+
+		// Neither private nor public: net.IP has no predicate for these.
+		"100.64.0.0":         false, // RFC 6598 shared address space, first
+		"100.127.255.255":    false, // and last
+		"::ffff:100.100.1.1": false, // the same, written as IPv6
+		"100.63.255.255":     true,  // just before it
+		"100.128.0.0":        true,  // just after it
+		"0.1.2.3":            false, // RFC 791 "this network"
+		"198.18.0.1":         false, // RFC 2544 benchmarking, first /16
+		"198.19.255.255":     false, // and second
+		"198.17.255.255":     true,
+		"198.20.0.0":         true,
+		"240.0.0.1":          false, // RFC 1112 reserved
+		"255.255.255.255":    false, // limited broadcast
+
+		"":          false,
+		"not-an-ip": false,
 	}
 	for ip, want := range cases {
 		if got := IsResolvable(ip); got != want {
@@ -484,5 +505,77 @@ func TestReader_Lookup_Coordinates(t *testing.T) {
 				t.Fatalf("Lookup(%s) = %+v, want %+v", c.ip, got, c.want)
 			}
 		})
+	}
+}
+
+// ---- HasLocations --------------------------------------------------------
+
+func TestReader_HasLocations(t *testing.T) {
+	_, network, err := net.ParseCIDR("192.0.2.0/24")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, second, err := net.ParseCIDR("198.51.100.0/24")
+	if err != nil {
+		t.Fatal(err)
+	}
+	asn := mmdbtype.Map{
+		"autonomous_system_number":       mmdbtype.Uint32(64500),
+		"autonomous_system_organization": mmdbtype.String("Example Networks"),
+	}
+	country := mmdbtype.Map{"country_code": mmdbtype.String("CA"), "country": mmdbtype.String("Canada")}
+	cases := map[string]struct {
+		records map[*net.IPNet]mmdbtype.DataType
+		want    bool
+	}{
+		"autonomous systems only":            {map[*net.IPNet]mmdbtype.DataType{network: asn, second: asn}, false},
+		"no records":                         {nil, false},
+		"a location after a network without": {map[*net.IPNet]mmdbtype.DataType{network: asn, second: country}, true},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			w, err := mmdbwriter.New(mmdbwriter.Options{DatabaseType: "Test", IncludeReservedNetworks: true, RecordSize: 24})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for n, rec := range tc.records {
+				if err := w.Insert(n, rec); err != nil {
+					t.Fatal(err)
+				}
+			}
+			path := filepath.Join(t.TempDir(), "test.mmdb")
+			f, err := os.Create(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := w.WriteTo(f); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.Close(); err != nil {
+				t.Fatal(err)
+			}
+			r, err := Open(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer r.Close()
+			got, err := r.HasLocations()
+			if err != nil || got != tc.want {
+				t.Fatalf("HasLocations() = %v, %v; want %v, nil", got, err, tc.want)
+			}
+		})
+	}
+
+	// The fixtures of both schemas hold locations; no database holds none.
+	r, err := Open(buildFixture(t, "Test-City"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	if got, err := r.HasLocations(); err != nil || !got {
+		t.Fatalf("HasLocations() = %v, %v; want true, nil", got, err)
+	}
+	if got, err := (*Reader)(nil).HasLocations(); err != nil || got {
+		t.Fatalf("(*Reader)(nil).HasLocations() = %v, %v; want false, nil", got, err)
 	}
 }
